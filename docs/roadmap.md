@@ -105,6 +105,7 @@
 - **Datos corregidos**: se procesaron a mano los 12 pendientes del último import del usuario (11 con director+poster+watches; "Palestinian Women" quedó marcada como corto). Los 6 pendientes restantes del usuario son todos cortos, así que el banner queda en 0 al deployar el filtro.
 - **Duplicados globales eliminados**: 156 grupos `title+year` unificados (278 `user_movies` repuntadas, 156 filas borradas, recalculate 18/7). La biblioteca del usuario quedó en 438 películas, 0 duplicados, 0 pendientes no-cortos.
 - **Workflow eliminado**: `.github/workflows/scrape-backgrounds.yml`; el backfill de fondos queda solo como script manual (`pnpm scrape:backgrounds`).
+- **Clarificación de UI**: la grilla de `/directors` ahora muestra el badge ámbar **“Visto”** para directores detectados en películas vistas que no son seguidos (antes solo se veía en tabla/modal). El subtítulo de `/dashboard` dice ahora “directores favoritos y películas que ya viste”, porque `getPersonalizedScreenings` incluye ambos criterios por diseño.
 
 ### 2026-11-16 — Acciones globales en el header, paginación de directores y orden de funciones
 

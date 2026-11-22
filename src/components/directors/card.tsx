@@ -7,6 +7,7 @@ import { ArrowUpRight } from "lucide-react";
 import { Director, DirectorSource } from "@/types/director";
 import { cn } from "@/lib/utils";
 import { DirectorDetailDialog } from "@/components/directors/detail-dialog";
+
 const SOURCE_BADGE_CLASSES: Record<DirectorSource, string> = {
   auto: "bg-emerald-500/90 text-white",
   manual: "bg-sky-500/90 text-white",
@@ -22,7 +23,10 @@ export default function Card08({
   onPreferenceChanged,
 }: {
   director: Director;
-  onPreferenceChanged?: (directorId: string, source: DirectorSource | null) => void;
+  onPreferenceChanged?: (
+    directorId: string,
+    source: DirectorSource | null,
+  ) => void;
 }) {
   const { name } = director;
   const [isOpen, setIsOpen] = useState(false);
@@ -42,17 +46,17 @@ export default function Card08({
           "hover:border-zinc-300/50 dark:hover:border-zinc-700/50",
         )}
       >
-        {director.source && (
-          <span
-            className={cn(
-              "absolute top-3 left-3 z-20 px-2.5 py-1 rounded-lg text-xs font-medium",
-              "backdrop-blur-md shadow-xs",
-              SOURCE_BADGE_CLASSES[director.source],
-            )}
-          >
-            {SOURCE_BADGE_LABELS[director.source]}
-          </span>
-        )}
+        <span
+          className={cn(
+            "absolute top-3 left-3 z-20 px-2.5 py-1 rounded-lg text-xs font-medium",
+            "backdrop-blur-md shadow-xs",
+            director.source
+              ? SOURCE_BADGE_CLASSES[director.source]
+              : "bg-amber-500/90 text-white",
+          )}
+        >
+          {director.source ? SOURCE_BADGE_LABELS[director.source] : "Visto"}
+        </span>
 
         <div className="relative h-[320px] overflow-hidden">
           <Image
