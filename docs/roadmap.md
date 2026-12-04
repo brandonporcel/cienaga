@@ -1,6 +1,6 @@
 # Roadmap
 
-> Bugs conocidos y pendientes. Última actualización: 2026-11-18.
+> Bugs conocidos y pendientes. Última actualización: 2026-12-03.
 
 ## Bugs conocidos (priorizados)
 
@@ -94,6 +94,12 @@
 - En vez de scrapear, obtener datos del JSON de Letterboxd (`https://letterboxd.com/film/<slug>/json/`). ⚠️ **Probado y descartado el 2026-08-16**: Cloudflare responde 403 al fingerprint TLS de Node (axios y fetch); solo curl/browsers pasan. Si se retoma, requeriría browser real (Playwright) o proxy — ver "Cambios recientes".
 
 ## Cambios recientes
+
+### 2026-12-03 — Skip de scrape-list si la lista no cambió + tema en mobile
+
+- **Skip por lista sin cambios**: `scrape-list.ts` lee el timestamp "Updated" de la página raíz de la lista vía Firecrawl (`<span class="updated"><time datetime="...">`) y lo compara con `scrape_runs.source_updated_at` de la última corrida exitosa. Si no cambió, termina sin paginar ni gastar créditos extra; si no hay estado o no se puede leer, hace la corrida completa (fail-open). El valor se guarda al cerrar la corrida con éxito, salvo que el parser haya devuelto 0 entries (para no skipearla para siempre ante un cambio de layout). `scrape_runs` gana la columna `source_updated_at` (`db/migrations/007-scrape-runs-source-updated-at.sql`, **pendiente de aplicar en prod**).
+- **Toggle de tema en mobile**: `SiteHeader` ya no oculta `ThemeToggle` en pantallas chicas (`hidden sm:flex` → visible siempre); el grupo de acciones del header usa `shrink-0` para no comprimirse.
+- **Workflow**: `scrape-letterboxd-list.yml` mantiene el cron cada 3 días; el skip evita el trabajo cuando no hay novedades.
 
 ### 2026-11-18 — Fix del pipeline de directores bloqueado por Cloudflare + dedupe de importaciones
 

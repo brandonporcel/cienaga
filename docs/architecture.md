@@ -84,6 +84,9 @@ scrape-screenings.ts
 
 ```
 scrape-list.ts
+  → lee el timestamp "Updated" de la página raíz de la lista vía Firecrawl
+      → si no cambió respecto de scrape_runs.source_updated_at (última corrida exitosa) → sale sin scrapear
+      → si no se puede leer el timestamp o el estado → continúa (fail-open)
   → registra la corrida en scrape_runs (startScrapeRun → status "running")
   → pagina la lista /list/funciones-en-buenos-aires/detail/ (4 páginas, ~333 films)
   → extrae datos del film (slug, título, año) y nota HTML
@@ -95,10 +98,12 @@ scrape-list.ts
       → find/create director + link
       → upsert screening identificado por movie+cinema (2026-10-10: antes por movie+cinema+text)
       → insert/update screening_times
-  → finishScrapeRun (status "success" + entries_processed, o "error" + error_message)
+  → finishScrapeRun (status "success" + entries_processed + source_updated_at, o "error" + error_message)
 ```
 
-⚠️ La corrida se registra en `scrape_runs` (tabla `006-scrape-runs.sql`); si el insert/update falla, el scraping continúa igual. El badge "Última búsqueda" de `/dashboard` y `/screenings` lee la última corrida exitosa con `getLastScrapeRun()`.
+⚠️ **Skip por lista sin cambios (2026-12-03)**: antes de scrapear, `getListUpdatedAt()` lee `<span class="updated"><time datetime="...">` de la página raíz vía Firecrawl (1 crédito) y lo compara con `scrape_runs.source_updated_at` de la última corrida exitosa. Si no cambió, el proceso termina sin registrar corrida ni paginar. Si no hay estado guardado o el timestamp no se puede leer, se hace la corrida completa (fail-open). El valor se persiste al cerrar la corrida con éxito, salvo que el parser haya devuelto 0 entries (para no skipearla para siempre ante un cambio de layout).
+
+⚠️ La corrida se registra en `scrape_runs` (tablas `006-scrape-runs.sql` y `007-scrape-runs-source-updated-at.sql`); si el insert/update falla, el scraping continúa igual. El badge "Última búsqueda" de `/dashboard` y `/screenings` lee la última corrida exitosa con `getLastScrapeRun()`; las corridas skipeadas no lo modifican.
 
 ⚠️ Los cines nuevos se crean con `enabled=false` porque la lista ES la fuente (no necesitan scraper). Las ventanas "Del X al Y" generan un screening con `screening_times` = primer día a la primera hora indicada; el `screening_time_text` contiene el texto crudo de la nota.
 

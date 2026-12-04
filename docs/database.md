@@ -127,10 +127,12 @@
 | finished_at | timestamptz | NULL mientras corre |
 | entries_processed | int | Cantidad de entries procesadas |
 | error_message | text | Solo en `status = error` |
+| source_updated_at | timestamptz | Timestamp "Updated" de la fuente al momento de la corrida exitosa. Se usa para saltear el scraping de la lista cuando no cambió. |
 
 - Índices `idx_scrape_runs_status_started_at (status, started_at desc)` e `idx_scrape_runs_source_started_at (source, started_at desc)`.
 - La escribe `scripts/utils/scrape-run.util.ts` (service role) desde los scrapers; la lee `getLastScrapeRun()` (anon) para el badge "Última búsqueda".
 - Migración `006-scrape-runs.sql` — **pendiente de aplicar en prod**.
+- Migración `007-scrape-runs-source-updated-at.sql` (columna `source_updated_at`) — **pendiente de aplicar en prod**.
 
 ## RLS (estado actual)
 

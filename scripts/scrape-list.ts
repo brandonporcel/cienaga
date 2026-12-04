@@ -5,7 +5,11 @@ import * as cheerio from "cheerio";
 import { execSync } from "child_process";
 
 import { validateEnvironmentVariables } from "./utils/validation.util";
-import { finishScrapeRun, startScrapeRun } from "./utils/scrape-run.util";
+import {
+  finishScrapeRun,
+  getLastSourceUpdatedAt,
+  startScrapeRun,
+} from "./utils/scrape-run.util";
 import { parseListNote } from "./services/list/list-note-parser";
 
 interface ListEntry {
@@ -39,6 +43,7 @@ class ListScrapingOrchestrator {
   private secretKey: string;
   private baseUrl = "https://letterboxd.com";
   private listSlug = "lamateroric/list/funciones-en-buenos-aires";
+  private source = "letterboxd-list";
   private userAgent =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -51,7 +56,21 @@ class ListScrapingOrchestrator {
   async execute(): Promise<void> {
     console.log("🎬 Starting Letterboxd list scraping...");
 
-    const runId = await startScrapeRun("letterboxd-list");
+    // Antes de scrapear verificamos si la lista cambió desde la última corrida
+    // exitosa. Si el timestamp "Updated" no cambió, salimos sin gastar
+    // páginas de Firecrawl.
+    const upstreamUpdatedAt = await this.getListUpdatedAt();
+    if (
+      upstreamUpdatedAt &&
+      (await this.isListAlreadyProcessed(upstreamUpdatedAt))
+    ) {
+      console.log(
+        `⏭️  La lista no cambió desde la última corrida (${upstreamUpdatedAt}). Se omite el scraping.`,
+      );
+      return;
+    }
+
+    const runId = await startScrapeRun(this.source);
     let entriesProcessed = 0;
 
     try {
@@ -76,7 +95,13 @@ class ListScrapingOrchestrator {
 
       if (allEntries.length === 0) {
         console.log("✅ No valid entries found");
-        await finishScrapeRun(runId, { status: "success", entriesProcessed });
+        // No persistimos `source_updated_at`: si el parser devolvió 0 entries
+        // por un cambio de layout, queremos reintentar en la próxima corrida
+        // en vez de skipearla para siempre por un timestamp sin cambios.
+        await finishScrapeRun(runId, {
+          status: "success",
+          entriesProcessed,
+        });
         return;
       }
 
@@ -114,7 +139,11 @@ class ListScrapingOrchestrator {
       console.log(`   ⏭️  Skipped: ${totalSkipped}`);
       console.log(`   ❌ Errors: ${totalErrors}`);
 
-      await finishScrapeRun(runId, { status: "success", entriesProcessed });
+      await finishScrapeRun(runId, {
+        status: "success",
+        entriesProcessed,
+        sourceUpdatedAt: upstreamUpdatedAt,
+      });
     } catch (error) {
       await finishScrapeRun(runId, {
         status: "error",
@@ -376,51 +405,82 @@ class ListScrapingOrchestrator {
   }
 
   /**
-   * Obtiene una página de la LISTA de Letterboxd a través de Firecrawl.
+   * Compara el timestamp "Updated" actual de la lista con el último que se
+   * procesó en una corrida exitosa.
+   *
+   * Si no hay estado guardado, o alguno de los dos valores no es una fecha
+   * válida, devuelve `false` para scrapear igual: preferimos scrapear de más
+   * antes que saltear una actualización por falta de datos.
+   */
+  private async isListAlreadyProcessed(
+    upstreamUpdatedAt: string,
+  ): Promise<boolean> {
+    const lastProcessed = await getLastSourceUpdatedAt(this.source);
+    if (!lastProcessed) return false;
+
+    const current = Date.parse(upstreamUpdatedAt);
+    const last = Date.parse(lastProcessed);
+    if (Number.isNaN(current) || Number.isNaN(last)) return false;
+
+    return current <= last;
+  }
+
+  /**
+   * Obtiene el timestamp "Updated" de la lista desde su página raíz.
+   * Letterboxd lo expone como
+   * `<span class="updated">Updated <time datetime="...">`.
+   * Si no se puede obtener (Firecrawl caído o layout distinto), devuelve null
+   * y el scraper hace la corrida completa.
+   */
+  private async getListUpdatedAt(): Promise<string | null> {
+    const url = `${this.baseUrl}/${this.listSlug}/`;
+    try {
+      const html = await this.fetchRawHtml(url);
+      if (!html) return null;
+
+      const $ = cheerio.load(html);
+      const datetime = $("span.updated time[datetime]").attr("datetime");
+      return datetime?.trim() || null;
+    } catch (error) {
+      console.warn(
+        `   ⚠️  No se pudo leer la última actualización de la lista: ${(error as Error).message}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Descarga el HTML crudo de una página de Letterboxd.
    *
    * Cloudflare protege las páginas de lista con un challenge ("Just a
    * moment...", cf-mitigated: challenge) que bloquea a TODO cliente HTTP
    * no-navegador (axios Y curl) desde IPs de datacenter (GitHub Actions).
-   * Firecrawl atraviesa el challenge y devuelve el HTML crudo con la misma
-   * estructura (div.listitem.js-listitem, data-item-slug, notas) que nuestro
-   * parser ya sabe leer. Requiere FIRECRAWL_API_KEY en el entorno.
+   * Firecrawl atraviesa el challenge y devuelve el HTML crudo. Si falla,
+   * intentamos curl local (útil en desarrollo, no en el runner).
    */
-  private async fetchPage(url: string): Promise<cheerio.CheerioAPI> {
+  private async fetchRawHtml(url: string): Promise<string | null> {
     const apiKey = process.env.FIRECRAWL_API_KEY;
-    if (!apiKey) {
-      throw new Error(
-        "FIRECRAWL_API_KEY no está definida. Configurala en .env para scrapear la lista de Letterboxd.",
-      );
-    }
 
-    // Intentar por Firecrawl primero (atraviesa el challenge de Cloudflare)
-    try {
-      const response = await axios.post(
-        "https://api.firecrawl.dev/v2/scrape",
-        { url, formats: ["html"] },
-        { headers: { Authorization: `Bearer ${apiKey}` }, timeout: 45000 },
-      );
+    if (apiKey) {
+      try {
+        const response = await axios.post(
+          "https://api.firecrawl.dev/v2/scrape",
+          { url, formats: ["html"] },
+          { headers: { Authorization: `Bearer ${apiKey}` }, timeout: 45000 },
+        );
 
-      const html: string = response.data?.data?.html;
-      if (!html || typeof html !== "string") {
-        throw new Error("Firecrawl no devolvió HTML");
+        const html: string | undefined = response.data?.data?.html;
+        if (html && typeof html === "string") return html;
+
+        console.warn(`   ⚠️  Firecrawl no devolvió HTML para ${url}.`);
+      } catch (error) {
+        console.warn(
+          `   ⚠️  Firecrawl falló para ${url}: ${(error as Error).message}`,
+        );
       }
-
-      const loaded = cheerio.load(html);
-      const hasContent =
-        html.includes("js-listitem") ||
-        html.includes("js-list-detailed-entry") ||
-        html.includes("/director/") ||
-        html.includes("application/ld+json");
-
-      if (hasContent) return loaded;
-
+    } else {
       console.warn(
-        `   ⚠️  Firecrawl no devolvió contenido de la lista para ${url}.`,
-      );
-    } catch (error) {
-      console.warn(
-        `   ⚠️  Firecrawl falló para ${url}: ${(error as Error).message}`,
+        "   ⚠️  FIRECRAWL_API_KEY no está definida; se intenta con curl local.",
       );
     }
 
@@ -430,17 +490,38 @@ class ListScrapingOrchestrator {
         `curl -s -L --max-time 20 -A "${this.userAgent}" -H "Referer: https://letterboxd.com/" "${url}"`,
         { encoding: "utf-8", maxBuffer: 10 * 1024 * 1024 },
       );
-      const loaded = cheerio.load(localHtml);
-      const hasContent =
-        localHtml.includes("js-listitem") ||
-        localHtml.includes("js-list-detailed-entry") ||
-        localHtml.includes("/director/") ||
-        localHtml.includes("application/ld+json");
-      if (hasContent) return loaded;
+      if (localHtml) return localHtml;
     } catch {
-      // ignore, devolvemos vacío
+      // ignore, devolvemos null
     }
 
+    return null;
+  }
+
+  /**
+   * Obtiene una página de la LISTA de Letterboxd con el HTML que el parser ya
+   * sabe leer (div.listitem.js-listitem, data-item-slug, notas).
+   */
+  private async fetchPage(url: string): Promise<cheerio.CheerioAPI> {
+    if (!process.env.FIRECRAWL_API_KEY) {
+      throw new Error(
+        "FIRECRAWL_API_KEY no está definida. Configurala en .env para scrapear la lista de Letterboxd.",
+      );
+    }
+
+    const html = await this.fetchRawHtml(url);
+    if (!html) return cheerio.load("");
+
+    const loaded = cheerio.load(html);
+    const hasContent =
+      html.includes("js-listitem") ||
+      html.includes("js-list-detailed-entry") ||
+      html.includes("/director/") ||
+      html.includes("application/ld+json");
+
+    if (hasContent) return loaded;
+
+    console.warn(`   ⚠️  No se obtuvo contenido de la lista para ${url}.`);
     return cheerio.load("");
   }
 

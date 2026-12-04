@@ -158,7 +158,8 @@ create table public.scrape_runs (
   started_at        timestamptz not null default now(),
   finished_at       timestamptz,
   entries_processed int,
-  error_message     text
+  error_message     text,
+  source_updated_at timestamptz
 );
 
 create index idx_scrape_runs_status_started_at
